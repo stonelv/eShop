@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 using eShop.OrderProcessor.Events;
 
 namespace eShop.OrderProcessor.Extensions;
@@ -16,10 +16,12 @@ public static class Extensions
             .BindConfiguration(nameof(BackgroundTaskOptions));
 
         builder.Services.AddHostedService<GracePeriodManagerService>();
+        builder.Services.AddHostedService<PaymentTimeoutManagerService>();
     }
 }
 
 [JsonSerializable(typeof(GracePeriodConfirmedIntegrationEvent))]
+[JsonSerializable(typeof(OrderPaymentTimeoutIntegrationEvent))]
 partial class IntegrationEventContext : JsonSerializerContext
 {
 

@@ -27,7 +27,16 @@ public partial class OrderCancelledDomainEventHandler
         var order = await _orderRepository.GetAsync(domainEvent.Order.Id);
         var buyer = await _buyerRepository.FindByIdAsync(order.BuyerId.Value);
 
-        var integrationEvent = new OrderStatusChangedToCancelledIntegrationEvent(order.Id, order.OrderStatus, buyer.Name, buyer.IdentityGuid);
+        var orderStockList = domainEvent.OrderItems
+            .Select(orderItem => new OrderStockItem(orderItem.ProductId, orderItem.Units));
+
+        var integrationEvent = new OrderStatusChangedToCancelledIntegrationEvent(
+            order.Id,
+            order.OrderStatus,
+            buyer.Name,
+            buyer.IdentityGuid,
+            orderStockList);
+
         await _orderingIntegrationEventService.AddAndSaveEventAsync(integrationEvent);
     }
 }
