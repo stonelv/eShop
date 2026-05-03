@@ -149,7 +149,7 @@ public class Order
 
         OrderStatus = OrderStatus.Cancelled;
         Description = "The order was cancelled.";
-        AddDomainEvent(new OrderCancelledDomainEvent(this));
+        AddDomainEvent(new OrderCancelledDomainEvent(this, _orderItems));
     }
 
     public void SetCancelledStatusWhenStockIsRejected(IEnumerable<int> orderStockRejectedItems)

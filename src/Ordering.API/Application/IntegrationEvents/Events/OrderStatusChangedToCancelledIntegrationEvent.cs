@@ -6,13 +6,16 @@ public record OrderStatusChangedToCancelledIntegrationEvent : IntegrationEvent
     public OrderStatus OrderStatus { get; }
     public string BuyerName { get; }
     public string BuyerIdentityGuid { get; }
+    public IEnumerable<OrderStockItem> OrderStockItems { get; }
 
     public OrderStatusChangedToCancelledIntegrationEvent
-        (int orderId, OrderStatus orderStatus, string buyerName, string buyerIdentityGuid)
+        (int orderId, OrderStatus orderStatus, string buyerName, string buyerIdentityGuid,
+         IEnumerable<OrderStockItem> orderStockItems)
     {
         OrderId = orderId;
         OrderStatus = orderStatus;
         BuyerName = buyerName;
         BuyerIdentityGuid = buyerIdentityGuid;
+        OrderStockItems = orderStockItems;
     }
 }
