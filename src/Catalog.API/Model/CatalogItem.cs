@@ -44,6 +44,8 @@ public class CatalogItem
     /// </summary>
     public bool OnReorder { get; set; }
 
+    public bool IsActive { get; set; } = true;
+
     public CatalogItem(string name) { Name = name; }
 
 

@@ -131,7 +131,8 @@ public static class CatalogApi
         var pageSize = paginationRequest.PageSize;
         var pageIndex = paginationRequest.PageIndex;
 
-        var root = (IQueryable<CatalogItem>)services.Context.CatalogItems;
+        var root = (IQueryable<CatalogItem>)services.Context.CatalogItems
+            .Where(c => c.IsActive);
 
         if (name is not null)
         {
@@ -255,8 +256,9 @@ public static class CatalogApi
             return await GetItemsByName(paginationRequest, services, text);
         }
 
-        // Get the total number of items
+        // Get the total number of active items
         var totalItems = await services.Context.CatalogItems
+            .Where(c => c.IsActive)
             .LongCountAsync();
 
         // Get the next page of items, ordered by most similar (smallest distance) to the input search
@@ -264,7 +266,7 @@ public static class CatalogApi
         if (services.Logger.IsEnabled(LogLevel.Debug))
         {
             var itemsWithDistance = await services.Context.CatalogItems
-                .Where(c => c.Embedding != null)
+                .Where(c => c.IsActive && c.Embedding != null)
                 .Select(c => new { Item = c, Distance = c.Embedding!.CosineDistance(vector) })
                 .OrderBy(c => c.Distance)
                 .Skip(pageSize * pageIndex)
@@ -278,7 +280,7 @@ public static class CatalogApi
         else
         {
             itemsOnPage = await services.Context.CatalogItems
-                .Where(c => c.Embedding != null)
+                .Where(c => c.IsActive && c.Embedding != null)
                 .OrderBy(c => c.Embedding!.CosineDistance(vector))
                 .Skip(pageSize * pageIndex)
                 .Take(pageSize)
@@ -377,7 +379,8 @@ public static class CatalogApi
             Price = product.Price,
             AvailableStock = product.AvailableStock,
             RestockThreshold = product.RestockThreshold,
-            MaxStockThreshold = product.MaxStockThreshold
+            MaxStockThreshold = product.MaxStockThreshold,
+            IsActive = product.IsActive
         };
         item.Embedding = await services.CatalogAI.GetEmbeddingAsync(item);
 

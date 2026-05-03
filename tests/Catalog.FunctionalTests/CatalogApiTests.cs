@@ -420,4 +420,216 @@ public sealed class CatalogApiTests : IClassFixture<CatalogApiFixture>
         Assert.Equal("NoContent", response.StatusCode.ToString());
         Assert.Equal("NotFound", responseStatus.ToString());
     }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public async Task NewCatalogItemIsActiveByDefault(double version)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        var id = version switch {
+            1.0 => 20001,
+            2.0 => 20002,
+            _ => 0
+        };
+
+        var bodyContent = new CatalogItem("TestActiveDefault") {
+            Id = id,
+            Description = "Test item for IsActive default value",
+            Price = 99.99m,
+            PictureFileName = null,
+            CatalogTypeId = 1,
+            CatalogBrandId = 1,
+            AvailableStock = 100,
+            RestockThreshold = 10,
+            MaxStockThreshold = 200,
+            OnReorder = false
+        };
+        var response = await _httpClient.PostAsJsonAsync("/api/catalog/items", bodyContent, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/{id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var addedItem = JsonSerializer.Deserialize<CatalogItem>(body, _jsonSerializerOptions);
+
+        Assert.True(addedItem.IsActive);
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public async Task InactiveItemNotVisibleInList(double version)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        var id = version switch {
+            1.0 => 20003,
+            2.0 => 20004,
+            _ => 0
+        };
+
+        var inactiveItem = new CatalogItem("InactiveTestItem") {
+            Id = id,
+            Description = "This item should not appear in list",
+            Price = 199.99m,
+            PictureFileName = null,
+            CatalogTypeId = 1,
+            CatalogBrandId = 1,
+            AvailableStock = 50,
+            RestockThreshold = 10,
+            MaxStockThreshold = 100,
+            OnReorder = false,
+            IsActive = false
+        };
+        var response = await _httpClient.PostAsJsonAsync("/api/catalog/items", inactiveItem, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync("/api/catalog/items?pageIndex=0&pageSize=100", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var result = JsonSerializer.Deserialize<PaginatedItems<CatalogItem>>(body, _jsonSerializerOptions);
+
+        var items = result.Data.ToList();
+        var foundInactive = items.Any(i => i.Id == id);
+        Assert.False(foundInactive, "Inactive item should not appear in list");
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public async Task InactiveItemVisibleById(double version)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        var id = version switch {
+            1.0 => 20005,
+            2.0 => 20006,
+            _ => 0
+        };
+
+        var inactiveItem = new CatalogItem("InactiveForIdTest") {
+            Id = id,
+            Description = "This item should be accessible by ID",
+            Price = 299.99m,
+            PictureFileName = null,
+            CatalogTypeId = 1,
+            CatalogBrandId = 1,
+            AvailableStock = 30,
+            RestockThreshold = 5,
+            MaxStockThreshold = 50,
+            OnReorder = false,
+            IsActive = false
+        };
+        var response = await _httpClient.PostAsJsonAsync("/api/catalog/items", inactiveItem, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/{id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var item = JsonSerializer.Deserialize<CatalogItem>(body, _jsonSerializerOptions);
+
+        Assert.NotNull(item);
+        Assert.Equal(id, item.Id);
+        Assert.False(item.IsActive);
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public async Task InactiveItemVisibleInGetByIds(double version)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        var id = version switch {
+            1.0 => 20007,
+            2.0 => 20008,
+            _ => 0
+        };
+
+        var inactiveItem = new CatalogItem("InactiveForIdsTest") {
+            Id = id,
+            Description = "This item should appear in GetByIds",
+            Price = 399.99m,
+            PictureFileName = null,
+            CatalogTypeId = 1,
+            CatalogBrandId = 1,
+            AvailableStock = 20,
+            RestockThreshold = 5,
+            MaxStockThreshold = 40,
+            OnReorder = false,
+            IsActive = false
+        };
+        var response = await _httpClient.PostAsJsonAsync("/api/catalog/items", inactiveItem, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/by?ids={id}&ids=1", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var items = JsonSerializer.Deserialize<List<CatalogItem>>(body, _jsonSerializerOptions);
+
+        var foundInactive = items.Any(i => i.Id == id);
+        Assert.True(foundInactive, "Inactive item should appear in GetByIds for historical order lookup");
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public async Task CanUpdateItemActiveStatus(double version)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        var id = version switch {
+            1.0 => 20009,
+            2.0 => 20010,
+            _ => 0
+        };
+
+        var activeItem = new CatalogItem("ActiveStatusTest") {
+            Id = id,
+            Description = "Test item for active status update",
+            Price = 499.99m,
+            PictureFileName = null,
+            CatalogTypeId = 1,
+            CatalogBrandId = 1,
+            AvailableStock = 10,
+            RestockThreshold = 2,
+            MaxStockThreshold = 20,
+            OnReorder = false,
+            IsActive = true
+        };
+        var response = await _httpClient.PostAsJsonAsync("/api/catalog/items", activeItem, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/{id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var item = JsonSerializer.Deserialize<CatalogItem>(body, _jsonSerializerOptions);
+        Assert.True(item.IsActive);
+
+        item.IsActive = false;
+        response = version switch
+        {
+            1.0 => await _httpClient.PutAsJsonAsync("/api/catalog/items", item, TestContext.Current.CancellationToken),
+            2.0 => await _httpClient.PutAsJsonAsync($"/api/catalog/items/{item.Id}", item, TestContext.Current.CancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(version), version, null)
+        };
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/{id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var updatedItem = JsonSerializer.Deserialize<CatalogItem>(body, _jsonSerializerOptions);
+
+        Assert.False(updatedItem.IsActive);
+
+        response = await _httpClient.GetAsync("/api/catalog/items?pageIndex=0&pageSize=100", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var listResult = JsonSerializer.Deserialize<PaginatedItems<CatalogItem>>(body, _jsonSerializerOptions);
+
+        var foundInList = listResult.Data.Any(i => i.Id == id);
+        Assert.False(foundInList, "Deactivated item should not appear in list");
+    }
 }
