@@ -7,5 +7,7 @@ namespace eShop.WebApp.Services
         public Task<IReadOnlyCollection<BasketItem>> GetBasketItemsAsync();
 
         public Task AddAsync(CatalogItem item);
+
+        public void Refresh();
     }
 }

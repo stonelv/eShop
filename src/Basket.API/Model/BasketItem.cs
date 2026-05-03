@@ -9,6 +9,7 @@ public class BasketItem : IValidatableObject
     public decimal OldUnitPrice { get; set; }
     public int Quantity { get; set; }
     public string PictureUrl { get; set; }
+    public DateTimeOffset LastUpdated { get; set; } = DateTimeOffset.UtcNow;
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {

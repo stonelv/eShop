@@ -19,9 +19,7 @@ public class BasketState(
         => basketService.DeleteBasketAsync();
 
     public async Task<IReadOnlyCollection<BasketItem>> GetBasketItemsAsync()
-        => (await GetUserAsync()).Identity?.IsAuthenticated == true
-        ? await FetchBasketItemsAsync()
-        : [];
+        => await FetchBasketItemsAsync();
 
     public IDisposable NotifyOnChange(EventCallback callback)
     {
@@ -85,10 +83,8 @@ public class BasketState(
         var buyerId = await authenticationStateProvider.GetBuyerIdAsync() ?? throw new InvalidOperationException("User does not have a buyer ID");
         var userName = await authenticationStateProvider.GetUserNameAsync() ?? throw new InvalidOperationException("User does not have a user name");
 
-        // Get details for the items in the basket
         var orderItems = await FetchBasketItemsAsync();
 
-        // Call into Ordering.API to create the order using those details
         var request = new CreateOrderRequest(
             UserId: buyerId,
             UserName: userName,
@@ -106,6 +102,11 @@ public class BasketState(
             Items: [.. orderItems]);
         await orderingService.CreateOrder(request, checkoutInfo.RequestId);
         await DeleteBasketAsync();
+    }
+
+    public void Refresh()
+    {
+        _cachedBasket = null;
     }
 
     private Task NotifyChangeSubscribersAsync()
@@ -126,22 +127,23 @@ public class BasketState(
                 return [];
             }
 
-            // Get details for the items in the basket
             var basketItems = new List<BasketItem>();
             var productIds = quantities.Select(row => row.ProductId);
             var catalogItems = (await catalogService.GetCatalogItems(productIds)).ToDictionary(k => k.Id, v => v);
             foreach (var item in quantities)
             {
-                var catalogItem = catalogItems[item.ProductId];
-                var orderItem = new BasketItem
+                if (catalogItems.TryGetValue(item.ProductId, out var catalogItem))
                 {
-                    Id = Guid.NewGuid().ToString(), // TODO: this value is meaningless, use ProductId instead.
-                    ProductId = catalogItem.Id,
-                    ProductName = catalogItem.Name,
-                    UnitPrice = catalogItem.Price,
-                    Quantity = item.Quantity,
-                };
-                basketItems.Add(orderItem);
+                    var orderItem = new BasketItem
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        ProductId = catalogItem.Id,
+                        ProductName = catalogItem.Name,
+                        UnitPrice = catalogItem.Price,
+                        Quantity = item.Quantity,
+                    };
+                    basketItems.Add(orderItem);
+                }
             }
 
             return basketItems;
