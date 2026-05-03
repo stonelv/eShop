@@ -11,28 +11,37 @@ public class RedisBasketRepository(ILogger<RedisBasketRepository> logger, IConne
     private const int MergeRetryCount = 5;
     private const int MergeRetryDelayMs = 50;
 
-    private static readonly LuaScript MergeBasketsScript = LuaScript.Prepare(@"
-        local anonKey = @anonKey
-        local userKey = @userKey
-        local expectedAnonValue = @expectedAnonValue
-        local expectedUserValue = @expectedUserValue
-        local mergedValue = @mergedValue
-        local userId = @userId
+    private const string MergeBasketsScript = @"
+        local anonKey = KEYS[1]
+        local userKey = KEYS[2]
         
-        local currentAnonValue = redis.call('GET', anonKey)
-        local currentUserValue = redis.call('GET', userKey)
+        local expectedAnon = ARGV[1]
+        local expectedUser = ARGV[2]
+        local mergedValue = ARGV[3]
+        local userId = ARGV[4]
         
-        if expectedAnonValue and (currentAnonValue ~= expectedAnonValue) then
-            return redis.error_reply('ANONYMOUS_BASKET_MODIFIED')
+        local currentAnon = redis.call('GET', anonKey)
+        local currentUser = redis.call('GET', userKey)
+        
+        local function isEmpty(value)
+            return value == nil or value == false or value == ''
         end
         
-        if expectedUserValue and (currentUserValue ~= expectedUserValue) then
-            return redis.error_reply('USER_BASKET_MODIFIED')
+        if not isEmpty(expectedAnon) then
+            if currentAnon ~= expectedAnon then
+                return redis.error_reply('ANONYMOUS_BASKET_MODIFIED')
+            end
         end
         
-        if not expectedAnonValue or currentAnonValue == false then
-            if currentUserValue and currentUserValue ~= false then
-                return currentUserValue
+        if not isEmpty(expectedUser) then
+            if currentUser ~= expectedUser then
+                return redis.error_reply('USER_BASKET_MODIFIED')
+            end
+        end
+        
+        if isEmpty(expectedAnon) or isEmpty(currentAnon) then
+            if not isEmpty(currentUser) then
+                return currentUser
             else
                 local emptyBasket = cjson.encode({ BuyerId = userId, Items = {} })
                 redis.call('SET', userKey, emptyBasket)
@@ -44,7 +53,7 @@ public class RedisBasketRepository(ILogger<RedisBasketRepository> logger, IConne
         redis.call('DEL', anonKey)
         
         return mergedValue
-    ");
+    ";
 
     private static RedisKey BasketKeyPrefix = "/basket/"u8.ToArray();
 
@@ -160,15 +169,16 @@ public class RedisBasketRepository(ILogger<RedisBasketRepository> logger, IConne
 
         try
         {
-            var result = await _database.ScriptEvaluateAsync(MergeBasketsScript, new
+            var keys = new RedisKey[] { anonymousKey, userKey };
+            var values = new RedisValue[]
             {
-                anonKey = (RedisKey)anonymousKey,
-                userKey = (RedisKey)userKey,
-                expectedAnonValue = (RedisValue?)anonValue,
-                expectedUserValue = (RedisValue?)userValue,
-                mergedValue = (RedisValue)mergedJson,
-                userId = (RedisValue)userId
-            });
+                anonValue.IsNullOrEmpty ? RedisValue.EmptyString : anonValue,
+                userValue.IsNullOrEmpty ? RedisValue.EmptyString : userValue,
+                mergedJson,
+                userId
+            };
+
+            var result = await _database.ScriptEvaluateAsync(MergeBasketsScript, keys, values);
 
             if (result.IsNull)
             {
@@ -198,6 +208,35 @@ public class RedisBasketRepository(ILogger<RedisBasketRepository> logger, IConne
         {
             logger.LogError(ex, "Error executing merge script");
             return null;
+        }
+    }
+
+    public async Task<(bool Success, string? Error)> TestMergeScriptAsync(string anonymousId, string userId, CustomerBasket mergedBasket)
+    {
+        var anonymousKey = GetBasketKey(anonymousId);
+        var userKey = GetBasketKey(userId);
+
+        var anonValue = await _database.StringGetAsync(anonymousKey);
+        var userValue = await _database.StringGetAsync(userKey);
+        var mergedJson = JsonSerializer.Serialize(mergedBasket, BasketSerializationContext.Default.CustomerBasket);
+
+        try
+        {
+            var keys = new RedisKey[] { anonymousKey, userKey };
+            var values = new RedisValue[]
+            {
+                anonValue.IsNullOrEmpty ? RedisValue.EmptyString : anonValue,
+                userValue.IsNullOrEmpty ? RedisValue.EmptyString : userValue,
+                mergedJson,
+                userId
+            };
+
+            var result = await _database.ScriptEvaluateAsync(MergeBasketsScript, keys, values);
+            return (true, null);
+        }
+        catch (RedisServerException ex)
+        {
+            return (false, ex.Message);
         }
     }
 
