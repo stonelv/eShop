@@ -65,6 +65,10 @@ namespace eShop.Catalog.API.Infrastructure.Migrations
                     b.Property<Vector>("Embedding")
                         .HasColumnType("vector(384)");
 
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
                     b.Property<int>("MaxStockThreshold")
                         .HasColumnType("integer");
 

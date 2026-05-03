@@ -20,5 +20,8 @@ class CatalogItemEntityTypeConfiguration
             .WithMany();
 
         builder.HasIndex(ci => ci.Name);
+
+        builder.Property(ci => ci.IsActive)
+            .HasDefaultValue(true);
     }
 }
