@@ -1,4 +1,5 @@
 ﻿using eShop.Basket.API.Grpc;
+using eShop.WebApp.Services;
 using eShop.WebApp.Services.OrderStatus.IntegrationEvents;
 using eShop.WebAppComponents.Services;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -19,15 +20,17 @@ public static class Extensions
 
         builder.Services.AddHttpForwarderWithServiceDiscovery();
 
-        // Application services
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddSingleton<IAnonymousIdService, AnonymousIdService>();
+        builder.Services.AddScoped<BasketMergerService>();
+
         builder.Services.AddScoped<BasketState>();
         builder.Services.AddScoped<LogOutService>();
-        builder.Services.AddSingleton<BasketService>();
+        builder.Services.AddScoped<BasketService>();
         builder.Services.AddSingleton<OrderStatusNotificationService>();
         builder.Services.AddSingleton<IProductImageUrlProvider, ProductImageUrlProvider>();
         builder.AddAIServices();
 
-        // HTTP and GRPC client registrations
         builder.Services.AddGrpcClient<Basket.BasketClient>(o => o.Address = new("http://basket-api"))
             .AddAuthToken();
 
@@ -61,14 +64,27 @@ public static class Extensions
         var callBackUrl = configuration.GetRequiredValue("CallBackUrl");
         var sessionCookieLifetime = configuration.GetValue("SessionCookieLifetimeMinutes", 60);
 
-        // Add Authentication services
         services.AddAuthorization();
         services.AddAuthentication(options =>
         {
             options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
             options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
         })
-        .AddCookie(options => options.ExpireTimeSpan = TimeSpan.FromMinutes(sessionCookieLifetime))
+        .AddCookie(options =>
+        {
+            options.ExpireTimeSpan = TimeSpan.FromMinutes(sessionCookieLifetime);
+            options.Events.OnSignedIn = async context =>
+            {
+                var anonymousIdService = context.HttpContext.RequestServices.GetRequiredService<IAnonymousIdService>();
+                var anonymousId = anonymousIdService.GetAnonymousId(context.HttpContext);
+
+                if (!string.IsNullOrEmpty(anonymousId))
+                {
+                    var mergerService = context.HttpContext.RequestServices.GetRequiredService<BasketMergerService>();
+                    await mergerService.MergeAnonymousBasketOnLoginAsync(context.HttpContext);
+                }
+            };
+        })
         .AddOpenIdConnect(options =>
         {
             options.SignInScheme = CookieAuthenticationDefaults.AuthenticationScheme;
@@ -86,7 +102,6 @@ public static class Extensions
             options.Scope.Add("basket");
         });
 
-        // Blazor auth services
         services.AddScoped<AuthenticationStateProvider, ServerAuthenticationStateProvider>();
         services.AddCascadingAuthenticationState();
     }

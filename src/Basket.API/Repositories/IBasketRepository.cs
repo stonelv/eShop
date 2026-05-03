@@ -7,4 +7,5 @@ public interface IBasketRepository
     Task<CustomerBasket> GetBasketAsync(string customerId);
     Task<CustomerBasket> UpdateBasketAsync(CustomerBasket basket);
     Task<bool> DeleteBasketAsync(string id);
+    Task<CustomerBasket> MergeBasketsAsync(string anonymousId, string userId);
 }
