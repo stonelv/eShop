@@ -632,4 +632,244 @@ public sealed class CatalogApiTests : IClassFixture<CatalogApiFixture>
         var foundInList = listResult.Data.Any(i => i.Id == id);
         Assert.False(foundInList, "Deactivated item should not appear in list");
     }
+
+    [Theory]
+    [InlineData(1.0)]
+    public async Task InactiveItemNotVisibleInGetItemsByName(double version)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        var id = version switch {
+            1.0 => 30001,
+            _ => 0
+        };
+
+        var uniqueName = $"InactiveNameSearchTest_{Guid.NewGuid():N}";
+        var inactiveItem = new CatalogItem(uniqueName) {
+            Id = id,
+            Description = "This item should not appear in name search",
+            Price = 159.99m,
+            PictureFileName = null,
+            CatalogTypeId = 1,
+            CatalogBrandId = 1,
+            AvailableStock = 25,
+            RestockThreshold = 5,
+            MaxStockThreshold = 50,
+            OnReorder = false,
+            IsActive = false
+        };
+        var response = await _httpClient.PostAsJsonAsync("/api/catalog/items", inactiveItem, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/by/{uniqueName}?PageSize=10&PageIndex=0", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var result = JsonSerializer.Deserialize<PaginatedItems<CatalogItem>>(body, _jsonSerializerOptions);
+
+        var foundInSearch = result.Data.Any(i => i.Id == id);
+        Assert.False(foundInSearch, "Inactive item should not appear in GetItemsByName (v1 name search)");
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/{id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var itemById = JsonSerializer.Deserialize<CatalogItem>(body, _jsonSerializerOptions);
+        Assert.NotNull(itemById);
+        Assert.Equal(id, itemById.Id);
+        Assert.False(itemById.IsActive);
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/by?ids={id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var itemsByIds = JsonSerializer.Deserialize<List<CatalogItem>>(body, _jsonSerializerOptions);
+        var foundInByIds = itemsByIds.Any(i => i.Id == id);
+        Assert.True(foundInByIds, "Inactive item should be accessible via GetItemsByIds");
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    public async Task InactiveItemNotVisibleInGetItemsByBrandAndTypeId(double version)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        var id = version switch {
+            1.0 => 30002,
+            _ => 0
+        };
+
+        var typeId = 1;
+        var brandId = 1;
+        var uniqueName = $"InactiveBrandTypeTest_{Guid.NewGuid():N}";
+
+        var inactiveItem = new CatalogItem(uniqueName) {
+            Id = id,
+            Description = "This item should not appear in brand/type filter",
+            Price = 179.99m,
+            PictureFileName = null,
+            CatalogTypeId = typeId,
+            CatalogBrandId = brandId,
+            AvailableStock = 30,
+            RestockThreshold = 5,
+            MaxStockThreshold = 60,
+            OnReorder = false,
+            IsActive = false
+        };
+        var response = await _httpClient.PostAsJsonAsync("/api/catalog/items", inactiveItem, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/type/{typeId}/brand/{brandId}?PageSize=100&PageIndex=0", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var result = JsonSerializer.Deserialize<PaginatedItems<CatalogItem>>(body, _jsonSerializerOptions);
+
+        var foundInFilter = result.Data.Any(i => i.Id == id);
+        Assert.False(foundInFilter, "Inactive item should not appear in GetItemsByBrandAndTypeId");
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/{id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var itemById = JsonSerializer.Deserialize<CatalogItem>(body, _jsonSerializerOptions);
+        Assert.NotNull(itemById);
+        Assert.Equal(id, itemById.Id);
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/by?ids={id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var itemsByIds = JsonSerializer.Deserialize<List<CatalogItem>>(body, _jsonSerializerOptions);
+        var foundInByIds = itemsByIds.Any(i => i.Id == id);
+        Assert.True(foundInByIds, "Inactive item should be accessible via GetItemsByIds");
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    public async Task InactiveItemNotVisibleInGetItemsByBrandId(double version)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        var id = version switch {
+            1.0 => 30003,
+            _ => 0
+        };
+
+        var brandId = 1;
+        var uniqueName = $"InactiveBrandTest_{Guid.NewGuid():N}";
+
+        var inactiveItem = new CatalogItem(uniqueName) {
+            Id = id,
+            Description = "This item should not appear in brand filter",
+            Price = 199.99m,
+            PictureFileName = null,
+            CatalogTypeId = 1,
+            CatalogBrandId = brandId,
+            AvailableStock = 40,
+            RestockThreshold = 10,
+            MaxStockThreshold = 80,
+            OnReorder = false,
+            IsActive = false
+        };
+        var response = await _httpClient.PostAsJsonAsync("/api/catalog/items", inactiveItem, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/type/all/brand/{brandId}?PageSize=100&PageIndex=0", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var result = JsonSerializer.Deserialize<PaginatedItems<CatalogItem>>(body, _jsonSerializerOptions);
+
+        var foundInFilter = result.Data.Any(i => i.Id == id);
+        Assert.False(foundInFilter, "Inactive item should not appear in GetItemsByBrandId");
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/{id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var itemById = JsonSerializer.Deserialize<CatalogItem>(body, _jsonSerializerOptions);
+        Assert.NotNull(itemById);
+        Assert.Equal(id, itemById.Id);
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/by?ids={id}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var itemsByIds = JsonSerializer.Deserialize<List<CatalogItem>>(body, _jsonSerializerOptions);
+        var foundInByIds = itemsByIds.Any(i => i.Id == id);
+        Assert.True(foundInByIds, "Inactive item should be accessible via GetItemsByIds");
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public async Task VerifyTotalItemsOnlyCountsActiveItems(double version)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        var activeId = version switch {
+            1.0 => 30010,
+            2.0 => 30011,
+            _ => 0
+        };
+
+        var inactiveId = version switch {
+            1.0 => 30012,
+            2.0 => 30013,
+            _ => 0
+        };
+
+        var uniquePrefix = $"TotalCountTest_{Guid.NewGuid():N}_";
+
+        var activeItem = new CatalogItem(uniquePrefix + "Active") {
+            Id = activeId,
+            Description = "Active item for total count test",
+            Price = 99.99m,
+            PictureFileName = null,
+            CatalogTypeId = 1,
+            CatalogBrandId = 1,
+            AvailableStock = 10,
+            RestockThreshold = 2,
+            MaxStockThreshold = 20,
+            OnReorder = false,
+            IsActive = true
+        };
+        var response = await _httpClient.PostAsJsonAsync("/api/catalog/items", activeItem, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        var inactiveItem = new CatalogItem(uniquePrefix + "Inactive") {
+            Id = inactiveId,
+            Description = "Inactive item for total count test",
+            Price = 99.99m,
+            PictureFileName = null,
+            CatalogTypeId = 1,
+            CatalogBrandId = 1,
+            AvailableStock = 10,
+            RestockThreshold = 2,
+            MaxStockThreshold = 20,
+            OnReorder = false,
+            IsActive = false
+        };
+        response = await _httpClient.PostAsJsonAsync("/api/catalog/items", inactiveItem, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        response = await _httpClient.GetAsync("/api/catalog/items?pageIndex=0&pageSize=200", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var result = JsonSerializer.Deserialize<PaginatedItems<CatalogItem>>(body, _jsonSerializerOptions);
+
+        var foundActive = result.Data.Any(i => i.Id == activeId);
+        Assert.True(foundActive, "Active item should appear in list");
+
+        var foundInactive = result.Data.Any(i => i.Id == inactiveId);
+        Assert.False(foundInactive, "Inactive item should not appear in list");
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/{inactiveId}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var itemById = JsonSerializer.Deserialize<CatalogItem>(body, _jsonSerializerOptions);
+        Assert.NotNull(itemById);
+        Assert.Equal(inactiveId, itemById.Id);
+        Assert.False(itemById.IsActive);
+
+        response = await _httpClient.GetAsync($"/api/catalog/items/by?ids={activeId}&ids={inactiveId}", TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var itemsByIds = JsonSerializer.Deserialize<List<CatalogItem>>(body, _jsonSerializerOptions);
+        Assert.Equal(2, itemsByIds.Count);
+        Assert.True(itemsByIds.Any(i => i.Id == activeId), "Active item should be in GetItemsByIds");
+        Assert.True(itemsByIds.Any(i => i.Id == inactiveId), "Inactive item should be in GetItemsByIds");
+    }
 }
