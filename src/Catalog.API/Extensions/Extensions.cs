@@ -1,4 +1,7 @@
+using eShop.Catalog.API.Infrastructure;
 using eShop.Catalog.API.Services;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 
 public static class Extensions
 {
@@ -35,6 +38,20 @@ public static class Extensions
 
         builder.Services.AddOptions<CatalogOptions>()
             .BindConfiguration(nameof(CatalogOptions));
+
+        // Register CatalogTelemetry for metrics and tracing
+        builder.Services.AddSingleton<CatalogTelemetry>();
+
+        // Add custom meters and activity sources to OpenTelemetry
+        builder.Services.AddOpenTelemetry()
+            .WithMetrics(metrics =>
+            {
+                metrics.AddMeter(CatalogTelemetry.MeterName);
+            })
+            .WithTracing(tracing =>
+            {
+                tracing.AddSource(CatalogTelemetry.ActivitySourceName);
+            });
 
         if (builder.Configuration["OllamaEnabled"] is string ollamaEnabled && bool.Parse(ollamaEnabled))
         {

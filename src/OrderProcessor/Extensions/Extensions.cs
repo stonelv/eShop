@@ -1,5 +1,8 @@
 using System.Text.Json.Serialization;
 using eShop.OrderProcessor.Events;
+using eShop.OrderProcessor.Services;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 
 namespace eShop.OrderProcessor.Extensions;
 
@@ -14,6 +17,18 @@ public static class Extensions
 
         builder.Services.AddOptions<BackgroundTaskOptions>()
             .BindConfiguration(nameof(BackgroundTaskOptions));
+
+        builder.Services.AddSingleton<OrderProcessorTelemetry>();
+
+        builder.Services.AddOpenTelemetry()
+            .WithTracing(tracing =>
+            {
+                tracing.AddSource(OrderProcessorTelemetry.ActivitySourceName);
+            })
+            .WithMetrics(metrics =>
+            {
+                metrics.AddMeter(OrderProcessorTelemetry.MeterName);
+            });
 
         builder.Services.AddHostedService<GracePeriodManagerService>();
         builder.Services.AddHostedService<PaymentTimeoutManagerService>();

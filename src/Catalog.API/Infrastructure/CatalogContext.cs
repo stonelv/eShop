@@ -1,5 +1,7 @@
 ﻿namespace eShop.Catalog.API.Infrastructure;
 
+using eShop.Catalog.API.Infrastructure.EntityConfigurations;
+
 /// <remarks>
 /// Add migrations using the following command inside the 'Catalog.API' project directory:
 ///
@@ -14,6 +16,7 @@ public class CatalogContext : DbContext
     public required DbSet<CatalogItem> CatalogItems { get; set; }
     public required DbSet<CatalogBrand> CatalogBrands { get; set; }
     public required DbSet<CatalogType> CatalogTypes { get; set; }
+    public DbSet<OrderCancelledProcessed> OrderCancelledProcessed { get; set; }
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -21,6 +24,7 @@ public class CatalogContext : DbContext
         builder.ApplyConfiguration(new CatalogBrandEntityTypeConfiguration());
         builder.ApplyConfiguration(new CatalogTypeEntityTypeConfiguration());
         builder.ApplyConfiguration(new CatalogItemEntityTypeConfiguration());
+        builder.ApplyConfiguration(new OrderCancelledProcessedEntityTypeConfiguration());
 
         // Add the outbox table to this context
         builder.UseIntegrationEventLogs();
