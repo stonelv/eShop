@@ -1,13 +1,50 @@
-﻿using System.Text.Json.Serialization;
+﻿using System.Text;
+using System.Text.Json.Serialization;
 using eShop.Basket.API.Model;
+using StackExchange.Redis;
 
 namespace eShop.Basket.API.Repositories;
 
 public class RedisBasketRepository(ILogger<RedisBasketRepository> logger, IConnectionMultiplexer redis) : IBasketRepository
 {
     private readonly IDatabase _database = redis.GetDatabase();
-    private const int MergeRetryCount = 3;
-    private const int MergeRetryDelayMs = 100;
+    private const int MergeRetryCount = 5;
+    private const int MergeRetryDelayMs = 50;
+
+    private static readonly LuaScript MergeBasketsScript = LuaScript.Prepare(@"
+        local anonKey = @anonKey
+        local userKey = @userKey
+        local expectedAnonValue = @expectedAnonValue
+        local expectedUserValue = @expectedUserValue
+        local mergedValue = @mergedValue
+        local userId = @userId
+        
+        local currentAnonValue = redis.call('GET', anonKey)
+        local currentUserValue = redis.call('GET', userKey)
+        
+        if expectedAnonValue and (currentAnonValue ~= expectedAnonValue) then
+            return redis.error_reply('ANONYMOUS_BASKET_MODIFIED')
+        end
+        
+        if expectedUserValue and (currentUserValue ~= expectedUserValue) then
+            return redis.error_reply('USER_BASKET_MODIFIED')
+        end
+        
+        if not expectedAnonValue or currentAnonValue == false then
+            if currentUserValue and currentUserValue ~= false then
+                return currentUserValue
+            else
+                local emptyBasket = cjson.encode({ BuyerId = userId, Items = {} })
+                redis.call('SET', userKey, emptyBasket)
+                return emptyBasket
+            end
+        end
+        
+        redis.call('SET', userKey, mergedValue)
+        redis.call('DEL', anonKey)
+        
+        return mergedValue
+    ");
 
     private static RedisKey BasketKeyPrefix = "/basket/"u8.ToArray();
 
@@ -61,13 +98,13 @@ public class RedisBasketRepository(ILogger<RedisBasketRepository> logger, IConne
 
         for (var retry = 0; retry < MergeRetryCount; retry++)
         {
-            var result = await TryMergeBasketsWithTransactionAsync(anonymousId, userId);
+            var result = await TryMergeBasketsAtomicallyAsync(anonymousId, userId);
             if (result != null)
             {
                 return result;
             }
 
-            logger.LogWarning("Merge transaction failed, retrying {Retry}/{MaxRetries}...", retry + 1, MergeRetryCount);
+            logger.LogWarning("Merge failed due to concurrent modification, retrying {Retry}/{MaxRetries}...", retry + 1, MergeRetryCount);
             await Task.Delay(MergeRetryDelayMs * (retry + 1));
         }
 
@@ -75,54 +112,93 @@ public class RedisBasketRepository(ILogger<RedisBasketRepository> logger, IConne
         return null;
     }
 
-    private async Task<CustomerBasket> TryMergeBasketsWithTransactionAsync(string anonymousId, string userId)
+    private async Task<CustomerBasket> TryMergeBasketsAtomicallyAsync(string anonymousId, string userId)
     {
         var anonymousKey = GetBasketKey(anonymousId);
         var userKey = GetBasketKey(userId);
 
-        var transaction = _database.CreateTransaction();
+        var anonValue = await _database.StringGetAsync(anonymousKey);
+        var userValue = await _database.StringGetAsync(userKey);
 
-        transaction.AddCondition(Condition.KeyExists(anonymousKey));
+        CustomerBasket? anonBasket = null;
+        CustomerBasket? userBasket = null;
 
-        var anonymousBasketData = await _database.StringGetLeaseAsync(anonymousKey);
-        var userBasketData = await _database.StringGetLeaseAsync(userKey);
-
-        CustomerBasket anonymousBasket = null;
-        CustomerBasket userBasket = null;
-
-        if (anonymousBasketData is not null && anonymousBasketData.Length > 0)
+        if (anonValue.HasValue && !anonValue.IsNullOrEmpty)
         {
-            anonymousBasket = JsonSerializer.Deserialize(anonymousBasketData.Span, BasketSerializationContext.Default.CustomerBasket);
+            try
+            {
+                anonBasket = JsonSerializer.Deserialize(anonValue, BasketSerializationContext.Default.CustomerBasket);
+            }
+            catch (JsonException ex)
+            {
+                logger.LogError(ex, "Failed to deserialize anonymous basket");
+                anonBasket = null;
+            }
         }
 
-        if (userBasketData is not null && userBasketData.Length > 0)
+        if (userValue.HasValue && !userValue.IsNullOrEmpty)
         {
-            userBasket = JsonSerializer.Deserialize(userBasketData.Span, BasketSerializationContext.Default.CustomerBasket);
+            try
+            {
+                userBasket = JsonSerializer.Deserialize(userValue, BasketSerializationContext.Default.CustomerBasket);
+            }
+            catch (JsonException ex)
+            {
+                logger.LogError(ex, "Failed to deserialize user basket");
+                userBasket = null;
+            }
         }
 
-        if (anonymousBasket == null || !anonymousBasket.Items.Any())
+        if (anonBasket == null || !anonBasket.Items.Any())
         {
             logger.LogInformation("Anonymous basket is empty or does not exist, nothing to merge");
             return userBasket ?? new CustomerBasket(userId);
         }
 
-        var mergedBasket = MergeBasketItems(userBasket ?? new CustomerBasket(userId), anonymousBasket);
+        var mergedBasket = MergeBasketItems(userBasket ?? new CustomerBasket(userId), anonBasket);
+        var mergedJson = JsonSerializer.Serialize(mergedBasket, BasketSerializationContext.Default.CustomerBasket);
 
-        var mergedJson = JsonSerializer.SerializeToUtf8Bytes(mergedBasket, BasketSerializationContext.Default.CustomerBasket);
-
-        _ = transaction.StringSetAsync(userKey, mergedJson);
-        _ = transaction.KeyDeleteAsync(anonymousKey);
-
-        var committed = await transaction.ExecuteAsync();
-
-        if (committed)
+        try
         {
-            logger.LogInformation("Successfully merged anonymous basket {AnonymousId} into user basket {UserId}", anonymousId, userId);
-            return mergedBasket;
-        }
+            var result = await _database.ScriptEvaluateAsync(MergeBasketsScript, new
+            {
+                anonKey = (RedisKey)anonymousKey,
+                userKey = (RedisKey)userKey,
+                expectedAnonValue = (RedisValue?)anonValue,
+                expectedUserValue = (RedisValue?)userValue,
+                mergedValue = (RedisValue)mergedJson,
+                userId = (RedisValue)userId
+            });
 
-        logger.LogWarning("Transaction not committed for merge operation");
-        return null;
+            if (result.IsNull)
+            {
+                logger.LogWarning("Lua script returned null, merge may have failed");
+                return null;
+            }
+
+            var resultStr = result.ToString();
+            if (string.IsNullOrEmpty(resultStr))
+            {
+                return null;
+            }
+
+            var finalBasket = JsonSerializer.Deserialize(resultStr, BasketSerializationContext.Default.CustomerBasket);
+
+            logger.LogInformation("Successfully merged anonymous basket {AnonymousId} into user basket {UserId}, resulting in {ItemCount} items",
+                anonymousId, userId, finalBasket?.Items.Count ?? 0);
+
+            return finalBasket;
+        }
+        catch (RedisServerException ex) when (ex.Message.Contains("ANONYMOUS_BASKET_MODIFIED") || ex.Message.Contains("USER_BASKET_MODIFIED"))
+        {
+            logger.LogWarning("Concurrent modification detected during merge: {Message}", ex.Message);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error executing merge script");
+            return null;
+        }
     }
 
     private static CustomerBasket MergeBasketItems(CustomerBasket userBasket, CustomerBasket anonymousBasket)
