@@ -48,7 +48,3 @@ message DeleteBasketResponse {
 message MergeBasketsRequest {
     string anonymous_id = 1;
 }
-
-message MergeBasketsResponse {
-    CustomerBasketResponse merged_basket = 1;
-}
